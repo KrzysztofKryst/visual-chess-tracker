@@ -19,8 +19,14 @@ class BoardRecogniser:
     EDGE_PIXEL_ACTIVE_VALUE = 0
     PLOT_FIGSIZE = (8, 8)
 
+    SHOW_BOARD_VIEW = True
+    BOARD_WINDOW_NAME = "BoardRecogniser View"
+    GRID_LINE_COLOR_RGB = (0, 255, 0)
+    GRID_LINE_THICKNESS = 1
+    
     def __init__(self, image):
         self._validate_image(image)
+        self.corners = self.find_corners(image)
 
     @staticmethod
     def _validate_image(image):
@@ -70,7 +76,7 @@ class BoardRecogniser:
     def warp_board(self, image, size = BOARD_SIZE):
         self._validate_image(image)
 
-        src = np.asarray(self.find_corners(image), dtype=np.float32)
+        src = np.asarray(self.corners, dtype=np.float32)
         max_coord = float(size - 1)
         dst = np.array(
             [
@@ -103,7 +109,7 @@ class BoardRecogniser:
 
         return cells
 
-    def recognise_board(self, image):
+    def recognise_board(self, image, show_board_view: bool = SHOW_BOARD_VIEW):
         self._validate_image(image)
 
         image_rgb = cv2.cvtColor(image, cv2.COLOR_BGR2RGB).astype(np.float64) / self.RGB_MAX_VALUE
@@ -123,32 +129,55 @@ class BoardRecogniser:
                 ratios[row, col] = ratio
                 occupancy[row, col] = ratio > self.EDGE_RATIO_THRESHOLD
 
-        print("Udział pikseli krawędziowych:")
-        print(np.round(ratios, 4))
-        print("\nWykryta zajętość:")
-        print(occupancy)
-
-        fig, axes = plt.subplots(self.GRID_SIZE, self.GRID_SIZE, figsize=self.PLOT_FIGSIZE)
-        for row in range(self.GRID_SIZE):
-            for col in range(self.GRID_SIZE):
-                axes[row, col].imshow(
-                    edge_maps[row][col],
-                    cmap="gray",
-                    vmin=0,
-                    vmax=int(self.RGB_MAX_VALUE),
-                )
-                axes[row, col].axis("off")
-        plt.tight_layout()
-        plt.show()
+        if show_board_view:
+            debug_view = self._draw_board_debug_view(warped, occupancy, ratios)
+            cv2.imshow(self.BOARD_WINDOW_NAME, debug_view)
 
         return occupancy
 
-    def show_image(self, image):
-        self._validate_image(image)
+    def _draw_board_debug_view(
+        self,
+        warped_rgb: np.ndarray,
+        occupancy: np.ndarray,
+        ratios: np.ndarray,
+    ) -> np.ndarray:
+        vis_u8 = (np.clip(warped_rgb, 0.0, 1.0) * self.RGB_MAX_VALUE).astype(np.uint8)
+        vis_bgr = cv2.cvtColor(vis_u8, cv2.COLOR_RGB2BGR)
 
-        cv2.imshow("Image", image)
-        cv2.waitKey(0)
-        cv2.destroyAllWindows()
+        height, width = vis_bgr.shape[:2]
+        cell_h = height // self.GRID_SIZE
+        cell_w = width // self.GRID_SIZE
+
+        for idx in range(1, self.GRID_SIZE):
+            x_pos = idx * cell_w
+            y_pos = idx * cell_h
+            cv2.line(vis_bgr, (x_pos, 0), (x_pos, height), self.GRID_LINE_COLOR_RGB, self.GRID_LINE_THICKNESS)
+            cv2.line(vis_bgr, (0, y_pos), (width, y_pos), self.GRID_LINE_COLOR_RGB, self.GRID_LINE_THICKNESS)
+
+        for row in range(self.GRID_SIZE):
+            for col in range(self.GRID_SIZE):
+                if occupancy[row, col]:
+                    x1, y1 = col * cell_w, row * cell_h
+                    x2, y2 = (col + 1) * cell_w, (row + 1) * cell_h
+                    cv2.rectangle(
+                        vis_bgr,
+                        (x1 + self.GRID_LINE_THICKNESS, y1 + self.GRID_LINE_THICKNESS),
+                        (x2 - self.GRID_LINE_THICKNESS, y2 - self.GRID_LINE_THICKNESS),
+                        self.GRID_LINE_COLOR_RGB,
+                        self.GRID_LINE_THICKNESS,
+                    )
+                    label = f"{ratios[row, col]:.2f}"
+                    cv2.putText(
+                        vis_bgr,
+                        label,
+                        (x1 + 4, y1 + 16),
+                        cv2.FONT_HERSHEY_SIMPLEX,
+                        0.4,
+                        self.GRID_LINE_COLOR_RGB,
+                        self.GRID_LINE_THICKNESS,
+                    )
+
+        return vis_bgr
 
 
 if __name__ == "__main__":

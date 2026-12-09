@@ -1,1 +1,3 @@
 .venv
+src/boardRecogniser/__pycache__/
+src/gameAnalizer/__pycache__/
