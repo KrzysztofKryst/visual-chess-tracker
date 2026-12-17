@@ -38,6 +38,12 @@ class BoardRecogniser:
     CORNER_WINDOW_WIDTH = 960
     CORNER_WINDOW_HEIGHT = 960
 
+    AUTO_CORNER_MIN_AREA_RATIO = 0.15
+    AUTO_CORNER_CANNY_LOW = 50
+    AUTO_CORNER_CANNY_HIGH = 150
+    AUTO_CORNER_MORPH_KERNEL_SIZE = (5, 5)
+    AUTO_CORNER_EPSILON_FACTOR = 0.02
+
     def __init__(self, image):
         self._validate_image(image)
         self.corners = self.find_corners(image)
@@ -46,6 +52,71 @@ class BoardRecogniser:
     def _validate_image(image):
         if image is None or image.size == 0:
             raise ValueError("Obraz jest pusty lub niepoprawny.")
+
+    @staticmethod
+    def _order_corners(points: np.ndarray) -> np.ndarray:
+        rectangle = np.zeros((4, 2), dtype=np.float32)
+        s = points.sum(axis=1)
+        rectangle[0] = points[np.argmin(s)]
+        rectangle[2] = points[np.argmax(s)]
+        diff = np.diff(points, axis=1)
+        rectangle[1] = points[np.argmin(diff)]
+        rectangle[3] = points[np.argmax(diff)]
+
+        return rectangle
+
+    def _detect_corners_auto(self, image: np.ndarray) -> np.ndarray | None:
+        gray = (cv2.cvtColor(image, cv2.COLOR_BGR2GRAY) if image.ndim == 3 and image.shape[2] == 3 else image.copy())
+        img_height, img_width = gray.shape[:2]
+        blurred = cv2.GaussianBlur(gray, self.BLUR_KERNEL_SIZE, sigmaX=self.BLUR_SIGMA_X)
+        edges = cv2.Canny(blurred, self.AUTO_CORNER_CANNY_LOW, self.AUTO_CORNER_CANNY_HIGH)
+        kernel = np.ones(self.AUTO_CORNER_MORPH_KERNEL_SIZE, dtype=np.uint8)
+        closed = cv2.morphologyEx(edges, cv2.MORPH_CLOSE, kernel)
+
+        lines = cv2.HoughLinesP(
+            closed,
+            rho = 1,
+            theta = np.pi / 180,
+            threshold = 100,
+            minLineLength = int(min(img_height, img_width) * 0.25),
+            maxLineGap = 20,
+        )
+
+        if lines is None:
+            return None
+
+        horizontal_ys: list[float] = []
+        vertical_xs: list[float] = []
+
+        for line in lines:
+            x1, y1, x2, y2 = np.asarray(line).reshape(4)
+            dx = abs(x2 - x1)
+            dy = abs(y2 - y1)
+
+            if dx > dy * 5:
+                horizontal_ys.append((y1 + y2) / 2.0)
+            elif dy > dx * 5:
+                vertical_xs.append((x1 + x2) / 2.0)
+
+        if len(horizontal_ys) < 2 or len(vertical_xs) < 2:
+            return None
+
+        top_y = float(np.percentile(horizontal_ys, 2))
+        bottom_y = float(np.percentile(horizontal_ys, 98))
+        left_x = float(np.percentile(vertical_xs, 2))
+        right_x = float(np.percentile(vertical_xs, 98))
+
+        points = np.array(
+            [
+                [left_x, top_y],
+                [right_x, top_y],
+                [right_x, bottom_y],
+                [left_x, bottom_y],
+            ],
+            dtype=np.float32,
+        )
+
+        return self._order_corners(points)
 
     def _center_crop(self, cell):
         h, w = cell.shape[:2]
@@ -73,7 +144,12 @@ class BoardRecogniser:
 
     def find_corners(self, image):
         self._validate_image(image)
-        # TODO: Implement automatic corner detection instead of manual clicking.
+        auto_corners = self._detect_corners_auto(image)
+
+        if auto_corners is not None:
+            return auto_corners
+
+        print("Nie udało się wykryć rogów automatycznie. Zaznacz je ręcznie.")
         # Kolejnosc klikniec: [lewy-gora, prawy-gora, prawy-dol, lewy-dol]
 
         clicked_points: list[tuple[float, float]] = []
